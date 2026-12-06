@@ -207,8 +207,15 @@ func acpCapabilityPresent(raw json.RawMessage) bool {
 // acpInitialize performs the ACP handshake, checks the protocol version, and
 // returns the server's advertised session capabilities.
 func acpInitialize(ctx context.Context, conn *acpConn) (acpCapabilities, error) {
+	return acpInitializeFor(ctx, conn, "Antigravity", acpProtocolVersion)
+}
+
+func acpInitializeFor(ctx context.Context, conn *acpConn, runtimeName string, protocolVersion int) (acpCapabilities, error) {
+	if protocolVersion <= 0 {
+		protocolVersion = acpProtocolVersion
+	}
 	raw, err := conn.call(ctx, "initialize", map[string]any{
-		"protocolVersion":    acpProtocolVersion,
+		"protocolVersion":    protocolVersion,
 		"clientCapabilities": map[string]any{"fs": map[string]any{"readTextFile": false, "writeTextFile": false}, "terminal": false},
 		"clientInfo":         map[string]any{"name": "linger-computer", "version": "1.0.0"},
 	})
@@ -226,8 +233,8 @@ func acpInitialize(ctx context.Context, conn *acpConn) (acpCapabilities, error) 
 			SessionCapabilitiesSnake *sessionCapabilities `json:"session_capabilities"`
 		} `json:"agentCapabilities"`
 	}
-	if json.Unmarshal(raw, &result) != nil || result.ProtocolVersion != acpProtocolVersion {
-		return acpCapabilities{}, errors.New("Antigravity ACP protocol version is unsupported")
+	if json.Unmarshal(raw, &result) != nil || result.ProtocolVersion != protocolVersion {
+		return acpCapabilities{}, fmt.Errorf("%s ACP protocol version is unsupported", runtimeName)
 	}
 	var caps acpCapabilities
 	if result.AgentCapabilities != nil {
@@ -252,11 +259,15 @@ var antigravityAPIKeyEnv = []string{"GEMINI_API_KEY", "GOOGLE_API_KEY"}
 // the API-key method once and runs open again. A Google sign-in is used
 // as is, so a key in the environment never replaces it.
 func acpOpenSession(ctx context.Context, conn *acpConn, env map[string]string, open func() (json.RawMessage, error)) (json.RawMessage, error) {
+	return acpOpenSessionWithAuth(ctx, conn, env, "gemini-api-key", antigravityAPIKeyEnv, open)
+}
+
+func acpOpenSessionWithAuth(ctx context.Context, conn *acpConn, env map[string]string, methodID string, envKeys []string, open func() (json.RawMessage, error)) (json.RawMessage, error) {
 	raw, err := open()
-	if !acpNeedsAuth(err) || !antigravityHasAPIKey(env) {
+	if !acpNeedsAuth(err) || methodID == "" || !envHasAnyKey(env, envKeys) {
 		return raw, err
 	}
-	if _, authErr := conn.call(ctx, "authenticate", map[string]any{"methodId": "gemini-api-key"}); authErr != nil {
+	if _, authErr := conn.call(ctx, "authenticate", map[string]any{"methodId": methodID}); authErr != nil {
 		return nil, err
 	}
 	return open()
@@ -268,7 +279,11 @@ func acpNeedsAuth(err error) bool {
 }
 
 func antigravityHasAPIKey(env map[string]string) bool {
-	for _, key := range antigravityAPIKeyEnv {
+	return envHasAnyKey(env, antigravityAPIKeyEnv)
+}
+
+func envHasAnyKey(env map[string]string, keys []string) bool {
+	for _, key := range keys {
 		if strings.TrimSpace(localworkspace.EnvLookup(env, key)) != "" {
 			return true
 		}

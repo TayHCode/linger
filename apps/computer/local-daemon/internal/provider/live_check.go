@@ -73,6 +73,8 @@ func checkLive(ctx context.Context, diagnostic RuntimeDiagnostic, environment ma
 				stdout, stderr, err = runBoundedProbeExchange(ctx, diagnostic.ExecutablePath, args, probeEnv, "", timeout, nil)
 			}
 		}
+	} else if diagnostic.Descriptor != nil {
+		stdout, err = customACPLiveReply(ctx, diagnostic.ExecutablePath, *diagnostic.Descriptor, environment, timeout)
 	} else {
 		probeEnv := environment
 		if diagnostic.Type == "claude" {
@@ -116,4 +118,30 @@ func liveFailureMessage(stderr string, err error) string {
 		}
 	}
 	return truncateRunes(redact.Text(err.Error()), 300)
+}
+
+func customACPLiveReply(ctx context.Context, executable string, descriptor native.ACPDescriptor, environment map[string]string, timeout time.Duration) (string, error) {
+	copied := descriptor.Clone()
+	backend, err := native.Open(copied.ID, native.Profile{
+		Program:       executable,
+		ACPDescriptor: &copied,
+		Env:           environment,
+	})
+	if err != nil {
+		return "", err
+	}
+	run, err := backend.Start(ctx, liveCheckPrompt, native.RunSpec{Dir: environment["HOME"], Budget: timeout})
+	if err != nil {
+		return "", err
+	}
+	for range run.Events {
+	}
+	outcome, ok := <-run.Outcome
+	if !ok {
+		return "", errors.New("custom ACP live check ended without a result")
+	}
+	if outcome.Status != "completed" {
+		return "", errors.New(outcome.Error)
+	}
+	return outcome.Output, nil
 }

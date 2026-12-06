@@ -77,15 +77,18 @@ func runProbeRuntimes(ctx context.Context, args []string, environment map[string
 	var asJSON bool
 	var includeBundled bool
 	var runtimes repeatedStringFlag
-	var codexPath, claudePath, piPath, antigravityPath string
+	var runtimePathFlags repeatedStringFlag
+	var codexPath, claudePath, piPath, antigravityPath, harnessDir string
 	var timeoutMs int
 	flags.BoolVar(&asJSON, "json", true, "emit JSON output")
 	flags.BoolVar(&includeBundled, "include-bundled", false, "include bundled runtimes such as Pi when absent from PATH")
 	flags.Var(&runtimes, "runtime", "runtime type to probe (repeatable)")
+	flags.Var(&runtimePathFlags, "runtime-path", "explicit runtime executable path as <id>=<abs-path> (repeatable)")
 	flags.StringVar(&codexPath, "codex-path", "", "explicit codex executable path")
 	flags.StringVar(&claudePath, "claude-path", "", "explicit claude executable path")
 	flags.StringVar(&piPath, "pi-path", "", "explicit pi executable path")
 	flags.StringVar(&antigravityPath, "antigravity-path", "", "explicit antigravity executable path")
+	flags.StringVar(&harnessDir, "harness-dir", "", "override user custom ACP harness directory")
 	flags.IntVar(&timeoutMs, "timeout-ms", 0, "per-stage probe timeout in milliseconds")
 	if err := flags.Parse(args); err != nil {
 		return fmt.Errorf("invalid probe-runtimes arguments: %w", err)
@@ -99,9 +102,20 @@ func runProbeRuntimes(ctx context.Context, args []string, environment map[string
 	if timeoutMs < 0 {
 		return errors.New("timeout-ms must not be negative")
 	}
-	selected := []string(runtimes)
-	if len(selected) == 0 {
-		selected = []string{"codex", "claude", "pi"}
+	configuredPaths := map[string]string{
+		"codex":       codexPath,
+		"claude":      claudePath,
+		"pi":          piPath,
+		"antigravity": antigravityPath,
+	}
+	for _, item := range runtimePathFlags {
+		id, path, ok := strings.Cut(item, "=")
+		id = strings.TrimSpace(id)
+		path = strings.TrimSpace(path)
+		if !ok || !native.ValidHarnessID(id) || path == "" {
+			return fmt.Errorf("invalid --runtime-path %q (expected <id>=<path>)", item)
+		}
+		configuredPaths[id] = path
 	}
 
 	var bundledPaths map[string]string
@@ -109,22 +123,26 @@ func runProbeRuntimes(ctx context.Context, args []string, environment map[string
 		bundledPaths = resolveProbeBundledPaths()
 	}
 
+	selected := []string(runtimes)
 	options, err := computerconfig.RuntimeDiscoveryOptions(computerconfig.RuntimeDiscoveryRequest{
-		ConfiguredPaths: map[string]string{
-			"codex":       codexPath,
-			"claude":      claudePath,
-			"pi":          piPath,
-			"antigravity": antigravityPath,
-		},
+		ConfiguredPaths:      configuredPaths,
 		BundledPaths:         bundledPaths,
 		Environment:          environment,
 		Runtimes:             selected,
 		SkipModelCatalog:     true,
 		Timeout:              time.Duration(timeoutMs) * time.Millisecond,
 		RequireAbsolutePaths: true,
+		HarnessDir:           harnessDir,
 	})
 	if err != nil {
 		return fmt.Errorf("probe-runtimes: %w", err)
+	}
+	if len(selected) == 0 {
+		defaultSelected := []string{"codex", "claude", "pi"}
+		for _, descriptor := range options.CustomHarnesses {
+			defaultSelected = append(defaultSelected, descriptor.ID)
+		}
+		options.Runtimes = defaultSelected
 	}
 
 	discovered, err := provider.Discover(ctx, options)

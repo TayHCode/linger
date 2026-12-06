@@ -52,6 +52,7 @@ type OperationSpec struct {
 	OperationKind        string
 	Provider             string
 	ExecutablePath       string
+	ACPDescriptor        *native.ACPDescriptor
 	WorkingDirectory     string
 	Model                string
 	DefaultModel         string
@@ -551,6 +552,7 @@ func (e Executor) Start(ctx context.Context, spec OperationSpec, emit EmitFunc) 
 	}
 	backend, err := newBackend(spec.Provider, native.Profile{
 		Program:             spec.ExecutablePath,
+		ACPDescriptor:       spec.ACPDescriptor,
 		ManagedMCPExtension: e.PiMCPExtension,
 		WindowsGitBashPath:  e.activeWindowsGitBashPath(),
 		Env:                 environment,
@@ -716,7 +718,7 @@ func (e Executor) Start(ctx context.Context, spec OperationSpec, emit EmitFunc) 
 		execution.mu.Unlock()
 		close(execution.ready)
 		var executionFailure string
-		if spec.OperationKind == "run.start" && spec.Provider != "codex" && spec.Provider != "claude" && spec.Provider != "pi" && spec.Provider != "antigravity" {
+		if spec.OperationKind == "run.start" && !native.Supports(spec.Provider) && spec.ACPDescriptor == nil {
 			payload, marshalErr := json.Marshal(map[string]any{
 				"type": "run.started", "turn_id": stableEventID("turn", spec.TaskID),
 			})

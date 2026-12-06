@@ -1596,36 +1596,7 @@ func antigravityToolStatus(update acpUpdate) string {
 // permission review when it has one, otherwise with the allow option, as
 // the Runtime runs with the Agent's full local authority.
 func (t *antigravityTurn) permission(frame acpFrame) {
-	var request struct {
-		ToolCall acpUpdate `json:"toolCall"`
-		Options  []struct {
-			OptionID string `json:"optionId"`
-			Kind     string `json:"kind"`
-		} `json:"options"`
-	}
-	if json.Unmarshal(frame.Params, &request) != nil {
-		_ = t.proc.conn.respondError(frame.ID, -32602, "invalid permission request")
-		return
-	}
-	allow := !t.compaction
-	if allow {
-		if reviewer := t.spec.PermissionReviewer; reviewer != nil {
-			allow = reviewer.Review(t.runCtx, antigravityReview(request.ToolCall, t.spec.Dir)).Decision == permission.Allow
-		}
-	}
-	wanted := []string{"reject_once", "reject_always"}
-	if allow {
-		wanted = []string{"allow_once", "allow_always"}
-	}
-	for _, kind := range wanted {
-		for _, option := range request.Options {
-			if option.Kind == kind {
-				_ = t.proc.conn.respond(frame.ID, map[string]any{"outcome": map[string]any{"outcome": "selected", "optionId": option.OptionID}})
-				return
-			}
-		}
-	}
-	_ = t.proc.conn.respond(frame.ID, map[string]any{"outcome": map[string]any{"outcome": "cancelled"}})
+	answerACPPermission(t.runCtx, t.proc.conn, frame, t.spec.PermissionReviewer, "antigravity", t.spec.Dir, !t.compaction)
 }
 
 // antigravityReview builds the permission review of one tool call.
@@ -1694,8 +1665,7 @@ func antigravityActivity(kind string) string {
 }
 
 func antigravityInvocationID(native string) string {
-	sum := sha256.Sum256([]byte(native))
-	return "antigravity-call-" + hex.EncodeToString(sum[:])
+	return acpInvocationID("antigravity", native)
 }
 
 // acpContentText is the text of one ACP content block.

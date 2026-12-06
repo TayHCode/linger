@@ -157,6 +157,50 @@ absolute path before running `linger-computer runtime check antigravity` or
 `linger-computer-daemon probe-runtimes --runtime antigravity`. An explicit
 `--antigravity-path` takes precedence.
 
+### User-registered ACP harnesses
+
+Users can register additional Agent Client Protocol (`acp`) harnesses locally by
+placing owner-readable JSON descriptors in `~/.linger/harnesses/*.json` (user
+scope only; never loaded from a Room or remote workspace). Each descriptor
+declares `id` (lowercase slug, must not collide with built-ins), `name`,
+`protocol: "acp"`, optional `protocolVersion` (default `1`), `command` (an
+absolute executable path or bare command name — relative paths are rejected),
+`args` (argv array, never shell-expanded), optional `env` (reserved daemon
+prefixes such as `LINGER_*` are rejected), optional `auth` (`"own-login"`
+default or `"api-key"` with `authMethodId` and `authEnv`), optional
+`cancelAsNotification` (default `true`, sending `session/cancel` as a JSON-RPC
+notification), optional `modelConfigOption` (default `"model"`),
+`effortConfigOption`, `modeConfigOption`, and optional static `models`.
+Symlinks, hardlinks, group/world-writable files, and unknown JSON fields are
+rejected fail-closed.
+
+Example (`~/.linger/harnesses/opencode.json`):
+
+```json
+{
+  "id": "opencode",
+  "name": "OpenCode",
+  "protocol": "acp",
+  "command": "opencode",
+  "args": ["acp"],
+  "auth": "own-login",
+  "cancelAsNotification": true,
+  "modelConfigOption": "model",
+  "modeConfigOption": "mode"
+}
+```
+
+Discovery resolves custom harnesses via `runtime_paths` in `config.json`,
+`LINGER_<ID>_PATH` (for example `LINGER_OPENCODE_PATH`), `--runtime-path
+<id>=<abs-path>` on `probe-runtimes`, or the descriptor's `command`, and
+verifies `initialize` + `session/new` without passing Antigravity-specific
+launch flags (`--gemini-dir`, `--log-file`, `--add-dir`). Every
+`session/request_permission` callback routes through the Run's
+`PermissionReviewer` and cannot be disabled by a descriptor. Custom harness
+diagnostics stay local until the Runner Gateway wire schema opts into
+non-built-in Runtime IDs (`provider.GatewayDiagnostics` omits them from
+`runner.hello`).
+
 ## One-shot model calls
 
 The Daemon accepts `execute` (kind `model_invoke`). `internal/daemon/model_invoke.go`

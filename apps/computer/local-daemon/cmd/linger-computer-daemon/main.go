@@ -318,6 +318,17 @@ func run(args []string) (resultErr error) {
 	}
 	providerEnvironment := currentProviderEnvironment()
 	initialRuntimes, backfillRuntimes := startupDiscoverySplit(computer.PreferredRuntime, computer.EnabledRuntimes)
+	if len(computer.EnabledRuntimes) == 0 && len(backfillRuntimes) > 0 {
+		if harnessDir := native.DefaultHarnessDir(providerEnvironment); harnessDir != "" {
+			if customHarnesses, _, loadErr := native.LoadACPDescriptors(harnessDir); loadErr == nil {
+				for _, descriptor := range customHarnesses {
+					if !slices.Contains(backfillRuntimes, descriptor.ID) {
+						backfillRuntimes = append(backfillRuntimes, descriptor.ID)
+					}
+				}
+			}
+		}
+	}
 	initialOptions := currentDiscoveryOptions()
 	if len(backfillRuntimes) > 0 {
 		initialOptions.Runtimes = initialRuntimes
@@ -1352,11 +1363,14 @@ func providerInstallations(discovered provider.DiscoveryResult, environment map[
 		gateway := localmodels.GatewayRuntime(environment, localModelsStateDir, runtimeType)
 		providers[runtimeType] = lingercontext.ProviderInstallation{
 			Type: runtimeType, ExecutablePath: diagnostic.ExecutablePath, EntryPath: diagnostic.EntryPath,
-			Environment: runtimeEnvironment, Version: diagnostic.Version, ContextWindows: contextWindows,
+			ACPDescriptor: diagnostic.Descriptor,
+			Environment:   runtimeEnvironment, Version: diagnostic.Version, ContextWindows: contextWindows,
 			DefaultModel: defaultModel, Models: slices.Clone(diagnostic.Models), ModelGateway: gateway,
 			APILink: gateway || slices.ContainsFunc(diagnostic.Models, provider.RuntimeModel.OnAPILink),
 		}
-		runtimes = append(runtimes, runtimeType)
+		if native.Supports(runtimeType) {
+			runtimes = append(runtimes, runtimeType)
+		}
 	}
 	sort.Strings(runtimes)
 	return providers, runtimes

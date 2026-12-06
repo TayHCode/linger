@@ -1,6 +1,7 @@
 package computerconfig
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -116,5 +117,56 @@ func TestRuntimeDiscoveryOptionsForwardsBundledPaths(t *testing.T) {
 	}
 	if len(defaultOptions.BundledPaths) != 0 {
 		t.Fatalf("BundledPaths = %v, want empty", defaultOptions.BundledPaths)
+	}
+}
+
+func TestRuntimeDiscoveryOptionsCustomACPHarnessAndEnvOverride(t *testing.T) {
+	home := t.TempDir()
+	harnessDir := filepath.Join(home, ".linger", "harnesses")
+	if err := os.MkdirAll(harnessDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(harnessDir, "opencode.json"),
+		[]byte(`{"id":"opencode","name":"OpenCode","protocol":"acp","command":"opencode","args":["acp"]}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	absOpenCode := filepath.Join(t.TempDir(), "opencode")
+	options, err := RuntimeDiscoveryOptions(RuntimeDiscoveryRequest{
+		Environment: map[string]string{
+			"HOME":                 home,
+			"PATH":                 "/usr/bin:/bin",
+			"LINGER_OPENCODE_PATH": absOpenCode,
+		},
+		Runtimes:             []string{"opencode"},
+		RequireAbsolutePaths: true,
+	})
+	if err != nil {
+		t.Fatalf("RuntimeDiscoveryOptions custom harness failed: %v", err)
+	}
+	if got := options.ConfiguredPaths["opencode"]; got != absOpenCode {
+		t.Fatalf("ConfiguredPaths[opencode] = %q, want %q", got, absOpenCode)
+	}
+	if _, leaked := options.Environment["LINGER_OPENCODE_PATH"]; leaked {
+		t.Fatal("LINGER_OPENCODE_PATH leaked into RuntimeEnvironment")
+	}
+	if len(options.CustomHarnesses) != 1 || options.CustomHarnesses[0].ID != "opencode" {
+		t.Fatalf("CustomHarnesses = %+v, want [opencode]", options.CustomHarnesses)
+	}
+
+	if _, err := RuntimeDiscoveryOptions(RuntimeDiscoveryRequest{
+		Environment:          map[string]string{"HOME": home},
+		ConfiguredPaths:      map[string]string{"opencode": "relative/opencode"},
+		Runtimes:             []string{"opencode"},
+		RequireAbsolutePaths: true,
+	}); err == nil {
+		t.Fatal("expected relative custom harness path to be rejected")
+	}
+	if _, err := RuntimeDiscoveryOptions(RuntimeDiscoveryRequest{
+		HarnessDir: "relative/harnesses",
+	}); err == nil {
+		t.Fatal("expected relative HarnessDir to be rejected")
 	}
 }

@@ -18,6 +18,7 @@ import (
 
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/platform/privatefs"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider/native"
 )
 
 // Config is a validated Local Computer config with its Gateway credential.
@@ -196,7 +197,7 @@ func Load(path string, environment map[string]string) (Config, error) {
 		return Config{}, err
 	}
 	for runtimeType, runtimePath := range value.RuntimePaths {
-		if (runtimeType != "codex" && runtimeType != "claude" && runtimeType != "pi" && runtimeType != "antigravity") || !filepath.IsAbs(runtimePath) {
+		if !native.ValidHarnessID(runtimeType) || !filepath.IsAbs(runtimePath) {
 			return Config{}, errors.New("runtime_paths is invalid")
 		}
 	}

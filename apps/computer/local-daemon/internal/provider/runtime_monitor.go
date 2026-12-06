@@ -581,7 +581,8 @@ func sameRuntimeDiagnostics(left, right []RuntimeDiagnostic) bool {
 			left[index].ModelCatalogError != right[index].ModelCatalogError || !reflect.DeepEqual(left[index].Models, right[index].Models) ||
 			left[index].Protocol != right[index].Protocol || left[index].Version != right[index].Version ||
 			left[index].EntryPath != right[index].EntryPath || left[index].ExecutionPath != right[index].ExecutionPath ||
-			left[index].ExecutablePath != right[index].ExecutablePath || !sameDiagnosticError(left[index].Error, right[index].Error) {
+			left[index].ExecutablePath != right[index].ExecutablePath || !sameDiagnosticError(left[index].Error, right[index].Error) ||
+			!reflect.DeepEqual(left[index].Descriptor, right[index].Descriptor) {
 			return false
 		}
 	}

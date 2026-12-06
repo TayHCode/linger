@@ -17,12 +17,14 @@ import (
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/linger/registration"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/protocol"
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider/native"
 )
 
 type ProviderInstallation struct {
 	Type           string
 	ExecutablePath string
 	EntryPath      string
+	ACPDescriptor  *native.ACPDescriptor
 	Environment    map[string]string
 	Version        string
 	// ContextWindows maps a model ID to its discovered context length in
@@ -331,7 +333,7 @@ func (r ExecutionResolver) Resolve(ctx context.Context, command protocol.Command
 	)
 	spec := provider.OperationSpec{
 		OperationKind: request.Kind, Provider: command.RuntimeType,
-		ExecutablePath: installation.ExecutablePath, WorkingDirectory: workingDirectory,
+		ExecutablePath: installation.ExecutablePath, ACPDescriptor: installation.ACPDescriptor, WorkingDirectory: workingDirectory,
 		Model: request.Runtime.Model, DefaultModel: installation.DefaultModel,
 		Prompt:            request.Input.Text,
 		ExecutionRunRef:   strings.TrimSpace(request.RunContext.ExecutionRunRef),

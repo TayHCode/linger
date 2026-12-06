@@ -3,17 +3,19 @@ package computerconfig
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider/native"
 )
 
 var allRuntimeTypes = []string{"codex", "claude", "pi", "antigravity"}
 
 // SelectedRuntimePath returns the executable path selected by LINGER_<TYPE>_PATH
-// in the source environment.
+// in the source environment for any built-in Runtime or valid custom harness ID.
 func SelectedRuntimePath(environment map[string]string, runtimeType string) string {
 	switch runtimeType {
 	case "codex":
@@ -25,7 +27,11 @@ func SelectedRuntimePath(environment map[string]string, runtimeType string) stri
 	case "antigravity":
 		return environment["LINGER_ANTIGRAVITY_PATH"]
 	default:
-		return ""
+		key := native.HarnessEnvPathKey(runtimeType)
+		if key == "" {
+			return ""
+		}
+		return environment[key]
 	}
 }
 
@@ -47,14 +53,25 @@ type RuntimeDiscoveryRequest struct {
 	// RequireAbsolutePaths rejects relative paths in ConfiguredPaths and ignores
 	// relative LINGER_<TYPE>_PATH values.
 	RequireAbsolutePaths bool
+	// HarnessDir overrides the user-scoped custom ACP harness directory
+	// (~/.linger/harnesses). Ignored when CustomHarnesses is non-nil.
+	HarnessDir string
+	// CustomHarnesses supplies pre-loaded custom ACP harness descriptors. When
+	// nil, RuntimeDiscoveryOptions loads descriptors from HarnessDir or
+	// ~/.linger/harnesses.
+	CustomHarnesses []native.ACPDescriptor
 }
 
 // RuntimeDiscoveryOptions resolves explicit and LINGER_<TYPE>_PATH overrides,
 // validates any Runtime selection, and scrubs internal/sensitive variables via
 // RuntimeEnvironment before constructing provider.DiscoveryOptions.
 func RuntimeDiscoveryOptions(request RuntimeDiscoveryRequest) (provider.DiscoveryOptions, error) {
+	customHarnesses, err := resolveRequestCustomHarnesses(request)
+	if err != nil {
+		return provider.DiscoveryOptions{}, err
+	}
 	if len(request.Runtimes) > 0 {
-		if err := provider.ValidateRuntimeSelection(request.Runtimes); err != nil {
+		if err := provider.ValidateRuntimeSelectionWithCustom(request.Runtimes, customHarnesses); err != nil {
 			return provider.DiscoveryOptions{}, err
 		}
 	}
@@ -62,8 +79,13 @@ func RuntimeDiscoveryOptions(request RuntimeDiscoveryRequest) (provider.Discover
 	if tempBase != "" && !filepath.IsAbs(tempBase) {
 		return provider.DiscoveryOptions{}, errors.New("TempBase must be absolute")
 	}
+	runtimeTypes := make([]string, 0, len(allRuntimeTypes)+len(customHarnesses))
+	runtimeTypes = append(runtimeTypes, allRuntimeTypes...)
+	for _, descriptor := range customHarnesses {
+		runtimeTypes = append(runtimeTypes, descriptor.ID)
+	}
 	selected := map[string]string{}
-	for _, runtimeType := range allRuntimeTypes {
+	for _, runtimeType := range runtimeTypes {
 		explicit := strings.TrimSpace(request.ConfiguredPaths[runtimeType])
 		if explicit != "" {
 			if request.RequireAbsolutePaths && !filepath.IsAbs(explicit) {
@@ -87,5 +109,50 @@ func RuntimeDiscoveryOptions(request RuntimeDiscoveryRequest) (provider.Discover
 		SkipModelCatalog: request.SkipModelCatalog,
 		Timeout:          request.Timeout,
 		TempBase:         tempBase,
+		CustomHarnesses:  customHarnesses,
 	}, nil
+}
+
+func resolveRequestCustomHarnesses(request RuntimeDiscoveryRequest) ([]native.ACPDescriptor, error) {
+	if request.CustomHarnesses != nil {
+		valid := make([]native.ACPDescriptor, 0, len(request.CustomHarnesses))
+		seen := make(map[string]struct{}, len(request.CustomHarnesses))
+		for _, descriptor := range request.CustomHarnesses {
+			if err := descriptor.Validate(); err != nil {
+				return nil, fmt.Errorf("custom harness %q: %w", descriptor.ID, err)
+			}
+			if _, dup := seen[descriptor.ID]; dup {
+				return nil, fmt.Errorf("duplicate custom harness id %q", descriptor.ID)
+			}
+			seen[descriptor.ID] = struct{}{}
+			valid = append(valid, descriptor.Clone())
+		}
+		return valid, nil
+	}
+	dir := strings.TrimSpace(request.HarnessDir)
+	explicitDir := dir != ""
+	if !explicitDir {
+		dir = native.DefaultHarnessDir(request.Environment)
+	}
+	if dir == "" {
+		return []native.ACPDescriptor{}, nil
+	}
+	if !filepath.IsAbs(dir) {
+		return nil, errors.New("harness directory must be absolute")
+	}
+	descriptors, issues, err := native.LoadACPDescriptors(dir)
+	if err != nil {
+		if explicitDir {
+			return nil, err
+		}
+		slog.Warn("runner.runtime_discovery.harness_dir_skipped", "error", err.Error())
+		return []native.ACPDescriptor{}, nil
+	}
+	for _, issue := range issues {
+		slog.Warn("runner.runtime_discovery.descriptor_invalid", "file", filepath.Base(issue.Path), "error", issue.Err.Error())
+	}
+	if descriptors == nil {
+		descriptors = []native.ACPDescriptor{}
+	}
+	return descriptors, nil
 }

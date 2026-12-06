@@ -33,6 +33,9 @@ type RuntimeDiagnostic struct {
 	ExecutablePath string           `json:"-"`
 	EntryPath      string           `json:"-"`
 	ExecutionPath  string           `json:"-"`
+	// Descriptor carries the validated user ACP harness descriptor for custom
+	// harnesses discovered alongside built-in Runtimes.
+	Descriptor *native.ACPDescriptor `json:"-"`
 	// Internal provenance: only an authentication probe failure may be
 	// retried without rerunning version and protocol discovery.
 	authProbeFailed bool
@@ -101,6 +104,12 @@ type DiscoveryOptions struct {
 	// SkipModelCatalog skips model catalog listing after protocol and
 	// authentication verification (used by stateless setup/auth probes).
 	SkipModelCatalog bool
+	// HarnessDir overrides the user-scoped custom ACP harness directory
+	// (~/.linger/harnesses). Ignored when CustomHarnesses is non-nil.
+	HarnessDir string
+	// CustomHarnesses supplies pre-loaded user ACP harness descriptors. When
+	// nil, Discover loads descriptors from HarnessDir or ~/.linger/harnesses.
+	CustomHarnesses []native.ACPDescriptor
 }
 
 type runtimeDefinition struct {
@@ -158,6 +167,12 @@ func MergeRuntimeDiagnostics(base, additions []RuntimeDiagnostic) DiscoveryResul
 
 // ValidateRuntimeSelection accepts an omitted scope or a nonempty unique supported subset.
 func ValidateRuntimeSelection(types []string) error {
+	return ValidateRuntimeSelectionWithCustom(types, nil)
+}
+
+// ValidateRuntimeSelectionWithCustom accepts an omitted scope or a nonempty
+// unique subset of built-in Runtimes and registered custom ACP harnesses.
+func ValidateRuntimeSelectionWithCustom(types []string, custom []native.ACPDescriptor) error {
 	if types == nil {
 		return nil
 	}
@@ -166,11 +181,7 @@ func ValidateRuntimeSelection(types []string) error {
 	}
 	seen := make(map[string]bool, len(types))
 	for _, kind := range types {
-		supported := false
-		for _, definition := range runtimeDefinitions {
-			supported = supported || definition.Type == kind
-		}
-		if !supported || seen[kind] {
+		if !native.SupportsWithDescriptors(kind, custom) || seen[kind] {
 			return errors.New("Runtime selection must contain unique supported types")
 		}
 		seen[kind] = true
@@ -200,17 +211,28 @@ func discoverResolved(ctx context.Context, options DiscoveryOptions) DiscoveryRe
 		budget = discoveryStageBudget
 	}
 	definitions := runtimeDefinitions
+	customHarnesses := resolveDiscoveryCustomHarnesses(options)
 	if len(options.Runtimes) > 0 {
 		definitions = slices.DeleteFunc(slices.Clone(runtimeDefinitions), func(definition runtimeDefinition) bool {
 			return !slices.Contains(options.Runtimes, definition.Type)
 		})
+		customHarnesses = slices.DeleteFunc(slices.Clone(customHarnesses), func(descriptor native.ACPDescriptor) bool {
+			return !slices.Contains(options.Runtimes, descriptor.ID)
+		})
 	}
-	observations := make([]RuntimeDiagnostic, len(definitions))
+	observations := make([]RuntimeDiagnostic, len(definitions)+len(customHarnesses))
 	var workers sync.WaitGroup
 	for index, definition := range definitions {
 		workers.Go(func() {
 			observations[index] = diagnose(ctx, definition.Type, definition.Command, definition.Protocol, options, budget)
 			observations[index].Preferred = definition.Type == options.PreferredRuntime
+		})
+	}
+	offset := len(definitions)
+	for index, descriptor := range customHarnesses {
+		workers.Go(func() {
+			observations[offset+index] = diagnoseCustomACP(ctx, descriptor, options, budget)
+			observations[offset+index].Preferred = descriptor.ID == options.PreferredRuntime
 		})
 	}
 	workers.Wait()
@@ -874,17 +896,20 @@ func compareNumericVersions(a, b string) int {
 	return 0
 }
 
-// GatewayDiagnostics drops the Antigravity diagnostic when `agy` is not
-// installed. An Agent Service released before Antigravity support rejects a
-// runner.hello that names it, so a Computer without `agy` stays able to
-// connect to one. The control API keeps the full list.
+// GatewayDiagnostics drops diagnostics the Runner Gateway wire contract does
+// not accept: not-installed Antigravity (for Agent Services released before
+// Antigravity support) and non-built-in user ACP harnesses until the wire
+// schema enables custom Runtime IDs. The local control API keeps the full list.
 func GatewayDiagnostics(observations []RuntimeDiagnostic) []RuntimeDiagnostic {
-	kept := slices.DeleteFunc(slices.Clone(observations), func(observation RuntimeDiagnostic) bool {
+	builtIns := slices.DeleteFunc(slices.Clone(observations), func(observation RuntimeDiagnostic) bool {
+		return !native.Supports(observation.Type)
+	})
+	kept := slices.DeleteFunc(slices.Clone(builtIns), func(observation RuntimeDiagnostic) bool {
 		return observation.Type == "antigravity" && observation.Status == "not_installed"
 	})
 	// The hello requires at least one diagnostic.
 	if len(kept) == 0 {
-		return observations
+		return builtIns
 	}
 	return kept
 }

@@ -24,9 +24,24 @@ var ErrProviderPrepareNotEligible = errors.New("provider prepare is not eligible
 // Kinds lists the Runtime kinds this package can open.
 var Kinds = []string{"claude", "codex", "pi", "antigravity"}
 
+// Supports reports whether kind is a built-in native Runtime kind.
 func Supports(kind string) bool {
 	for _, known := range Kinds {
 		if kind == known {
+			return true
+		}
+	}
+	return false
+}
+
+// SupportsWithDescriptors reports whether kind is a built-in Runtime kind or
+// matches a registered custom ACP harness descriptor.
+func SupportsWithDescriptors(kind string, descriptors []ACPDescriptor) bool {
+	if Supports(kind) {
+		return true
+	}
+	for _, descriptor := range descriptors {
+		if descriptor.ID == kind {
 			return true
 		}
 	}
@@ -47,6 +62,15 @@ func Open(kind string, profile Profile) (Runtime, error) {
 		return newPiRuntime(profile), nil
 	case "antigravity":
 		return newAntigravityRuntime(profile), nil
+	}
+	if profile.ACPDescriptor != nil {
+		if err := profile.ACPDescriptor.Validate(); err != nil {
+			return nil, fmt.Errorf("custom ACP harness %q is invalid: %w", kind, err)
+		}
+		if profile.ACPDescriptor.ID != kind {
+			return nil, fmt.Errorf("custom ACP harness descriptor id %q does not match runtime %q", profile.ACPDescriptor.ID, kind)
+		}
+		return newCustomACPRuntime(profile, *profile.ACPDescriptor), nil
 	}
 	return nil, fmt.Errorf("native runtime %q is unsupported", kind)
 }
@@ -107,6 +131,9 @@ type Profile struct {
 	// TempBase holds private temporary directories inside the Daemon's state
 	// directory; empty falls back to the OS temporary directory.
 	TempBase string
+	// ACPDescriptor configures a user-registered Agent Client Protocol harness
+	// when opening a non-built-in Runtime kind.
+	ACPDescriptor *ACPDescriptor
 }
 
 type RunSpec struct {

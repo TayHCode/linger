@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider"
+	"github.com/simplexai-labs/linger/apps/computer/local-daemon/internal/provider/native"
 )
 
 func TestRunProbeRuntimesCCSwitchCodexAndClaude(t *testing.T) {
@@ -354,5 +357,86 @@ done
 	}
 	if got := fallbackReport.Runtimes[0]; got.Type != "pi" || !got.Installed || got.Executable != bundledPi {
 		t.Fatalf("dangling --pi-path fallback entry = %+v, want installed pi at %q", got, bundledPi)
+	}
+}
+
+func TestRunProbeRuntimesCustomACPHarness(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX script fixture")
+	}
+	home := t.TempDir()
+	harnessDir := filepath.Join(home, ".linger", "harnesses")
+	binDir := filepath.Join(home, "bin")
+	if err := os.MkdirAll(harnessDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(binDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fakeExe := filepath.Join(binDir, "opencode-custom")
+	script := `#!/bin/sh
+if [ "$1" = "--version" ]; then echo 'opencode 1.18.12'; exit 0; fi
+if [ "$1" != "acp" ]; then echo "unexpected arg: $1" >&2; exit 2; fi
+while IFS= read -r line; do
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}\n'
+      ;;
+    *'"method":"session/new"'*)
+      printf '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"oc-probe-1","configOptions":[{"id":"model","category":"model","currentValue":"m1","options":[{"value":"m1","name":"M1"}]}]}}\n'
+      ;;
+  esac
+done
+`
+	if err := os.WriteFile(fakeExe, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(harnessDir, "opencode.json"),
+		[]byte(`{"id":"opencode","name":"OpenCode","protocol":"acp","command":"opencode","args":["acp"]}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	var out bytes.Buffer
+	env := map[string]string{
+		"HOME": home,
+		"PATH": "/usr/bin:/bin",
+	}
+	if err := runProbeRuntimes(
+		t.Context(),
+		[]string{"--json", "--runtime", "opencode", "--runtime-path", "opencode=" + fakeExe},
+		env,
+		&out,
+	); err != nil {
+		t.Fatalf("runProbeRuntimes custom harness failed: %v", err)
+	}
+	var report runtimeProbeReport
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatalf("decode report: %v (raw=%q)", err, out.String())
+	}
+	if len(report.Runtimes) != 1 {
+		t.Fatalf("runtimes = %+v, want 1", report.Runtimes)
+	}
+	got := report.Runtimes[0]
+	if got.Type != "opencode" || got.Status != "ready" || !got.Installed || !got.Authenticated || got.Executable != fakeExe {
+		t.Fatalf("unexpected custom harness probe entry: %+v", got)
+	}
+
+	// providerInstallations must retain custom harnesses locally while keeping
+	// runner.hello runtimes restricted to built-in wire enum values.
+	desc := native.ACPDescriptor{ID: "opencode", Name: "OpenCode", Protocol: native.ACPProtocolName, Command: fakeExe}
+	providers, wireRuntimes := providerInstallations(provider.DiscoveryResult{
+		Installations: map[string]provider.RuntimeDiagnostic{
+			"codex":    {Type: "codex", Status: "ready", ExecutablePath: "/usr/bin/codex"},
+			"opencode": {Type: "opencode", Status: "ready", ExecutablePath: fakeExe, Descriptor: &desc},
+		},
+	}, env, "")
+	if providers["opencode"].ACPDescriptor == nil || providers["opencode"].ACPDescriptor.ID != "opencode" {
+		t.Fatalf("expected opencode ACPDescriptor preserved in providers map, got %+v", providers["opencode"])
+	}
+	if len(wireRuntimes) != 1 || wireRuntimes[0] != "codex" {
+		t.Fatalf("wire runtimes = %v, want [codex] only", wireRuntimes)
 	}
 }

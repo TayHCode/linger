@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -274,57 +273,8 @@ func piGatewayProviders(environment map[string]string) map[string]gatewayEndpoin
 // environment, $$ and $! escape a literal character, and anything else is
 // literal. A missing variable or a "!command" value yields no token.
 func piConfigValue(value string, environment map[string]string) string {
-	if strings.HasPrefix(value, "!") {
-		return ""
-	}
-	var resolved strings.Builder
-	for i := 0; i < len(value); i++ {
-		if value[i] != '$' || i+1 == len(value) {
-			resolved.WriteByte(value[i])
-			continue
-		}
-		next := value[i+1]
-		var name string
-		var end int
-		switch {
-		case next == '$' || next == '!':
-			resolved.WriteByte(next)
-			i++
-			continue
-		case next == '{':
-			closing := strings.IndexByte(value[i+2:], '}')
-			if closing < 0 {
-				resolved.WriteByte('$')
-				continue
-			}
-			name, end = value[i+2:i+2+closing], i+2+closing
-			if !piEnvironmentName.MatchString(name) {
-				resolved.WriteString(value[i : end+1])
-				i = end
-				continue
-			}
-		default:
-			name = piEnvironmentPrefix.FindString(value[i+1:])
-			if name == "" {
-				resolved.WriteByte('$')
-				continue
-			}
-			end = i + len(name)
-		}
-		variable := environment[name]
-		if variable == "" {
-			return ""
-		}
-		resolved.WriteString(variable)
-		i = end
-	}
-	return resolved.String()
+	return localworkspace.ExpandPiConfigValue(value, environment)
 }
-
-var (
-	piEnvironmentName   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-	piEnvironmentPrefix = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*`)
-)
 
 // codexCatalogContextLengths reads the context_window Codex's own model
 // catalog file (model_catalog_json, top level or the active profile) declares

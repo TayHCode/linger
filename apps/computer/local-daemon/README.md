@@ -623,7 +623,13 @@ unaffected while explicit `localmodels-lib-*` and `localmodels-byok/*`
 Operations inject `<state>/pi-home/.pi/agent` per Operation; it never injects
 `CODEX_HOME` or `CLAUDE_CONFIG_DIR` and always strips stale managed paths
 inherited from the base environment so external subscription Runtimes stay
-unaffected) and
+unaffected; `PiSourceEnvironment` also strips ambient `ANTHROPIC_BASE_URL`,
+`ANTHROPIC_AUTH_TOKEN`, and `ANTHROPIC_API_KEY` when `ANTHROPIC_BASE_URL` points
+to a non-`api.anthropic.com` gateway unless Pi's `models.json` overrides the
+`anthropic` provider with a non-official `baseUrl` or explicitly references one
+of those variables via Pi template syntax (`$VAR` / `${VAR}`), preventing Pi's
+built-in `anthropic` provider from sending ambient third-party gateway keys to
+Anthropic) and
 executable paths (`ResolveRuntimePathsWithBundled`, keeping bundled Pi ready
 without harness provisioning), never falls back to cloud models in `local`
 mode (`agentRuntimeModel`), keeps downloaded local models in Pi's catalog

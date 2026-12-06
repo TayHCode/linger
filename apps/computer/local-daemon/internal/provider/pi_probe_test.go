@@ -388,3 +388,50 @@ done
 		t.Fatalf("invalid status outcome = %+v, want authentication_required", outcome)
 	}
 }
+
+func TestPiProbeStripsForeignAnthropicGatewayCredentials(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fixture uses a POSIX shell")
+	}
+	root := t.TempDir()
+	executable := filepath.Join(root, "pi")
+	script := `#!/bin/sh
+if [ -n "$ANTHROPIC_AUTH_TOKEN" ] || [ -n "$ANTHROPIC_API_KEY" ] || [ -n "$ANTHROPIC_BASE_URL" ]; then
+  exit 61
+fi
+[ "$DEEPSEEK_API_KEY" = "ds-secret" ] || exit 62
+if [ "$1" = "auth" ]; then
+  echo '{"status":"ready"}'
+  exit 0
+fi
+while IFS= read -r line; do
+  case "$line" in
+    *'"linger-probe"'*)
+      echo '{"type":"response","id":"linger-probe","command":"get_state","success":true,"data":{"isStreaming":false,"model":{"provider":"deepseek","id":"deepseek-chat"}}}'
+      ;;
+    *'"linger-models"'*)
+      echo '{"type":"response","id":"linger-models","command":"get_available_models","success":true,"data":{"models":[{"provider":"deepseek","id":"deepseek-chat","name":"DeepSeek Chat"}]}}'
+      exit 0
+      ;;
+  esac
+done
+`
+	if err := os.WriteFile(executable, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	primeTestExecutable(t, executable, "PATH=/usr/bin:/bin")
+	outcome := probePiRuntime(t.Context(), executable, map[string]string{
+		"HOME":                 root,
+		"PATH":                 root,
+		"DEEPSEEK_API_KEY":     "ds-secret",
+		"ANTHROPIC_BASE_URL":   "https://api.deepseek.com/anthropic",
+		"ANTHROPIC_AUTH_TOKEN": "ds-secret",
+		"ANTHROPIC_API_KEY":    "ds-secret",
+	}, 5*time.Second)
+	if outcome.Status != "ready" {
+		t.Fatalf("expected Pi probe ready with foreign Anthropic gateway env stripped, got %+v", outcome)
+	}
+	if outcome.catalog == nil || len(outcome.catalog.Models) != 1 || outcome.catalog.Models[0].ID != "deepseek/deepseek-chat" {
+		t.Fatalf("unexpected Pi catalog: %+v", outcome.catalog)
+	}
+}

@@ -20,6 +20,7 @@ import type {
 } from "@linger/local-installation/setup-models";
 import type {
   SetupChoice,
+  SetupGpuVendor,
   SetupMemory,
 } from "@linger/local-installation/setup-plan";
 import type { WindowsPrivateRefusal } from "@linger/local-installation/windows-private";
@@ -248,6 +249,8 @@ export interface SetupReason {
   readonly detectedCudaVersion?: string;
   readonly requiredCudaVersion?: string;
   readonly driverVersion?: string;
+  // On gpu-unsupported: the detected non-supported GPU vendor class.
+  readonly gpuVendor?: SetupGpuVendor;
 }
 
 // The model sources step 2 of setup offers before anything is installed.

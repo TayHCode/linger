@@ -395,10 +395,16 @@ Gateway and runs Agents. The daemon exits with the app.
   In the report, `local-models` is the planned model served by Pi, shown on
   step 2 by name and download size; otherwise the named runtime, with why
   there is no local model. The page words each reason by its code and the structured
-  counts or numeric versions it carries (`gpuIndex`, `freeBytes`,
+  counts, GPU vendor, or numeric versions it carries (`gpuIndex`, `freeBytes`,
   `requiredBytes`, `detectedCudaVersion`, `requiredCudaVersion`,
-  `driverVersion`); the tool's message goes only to the main process log
-  (`local_server.inspected`), never to the page. The Local model card stays
+  `driverVersion`, `gpuVendor`); the tool's message goes only to the main process log
+  (`local_server.inspected`), never to the page. When `localmodels` reports an
+  unavailable plan on a host without a supported GPU (from library `GPU_UNSUPPORTED`
+  or `facts.gpu_vendor_class` when the library document is absent),
+  `setup-plan.ts` surfaces `gpu-unsupported` with `gpuVendor` so Setup explains
+  that managed local models require an NVIDIA GPU or Apple Silicon and points
+  users toward BYOK (including an existing local server) or Subscription instead
+  of saying no local model fits. The Local model card stays
   visible once the check ends: disabled, "Not available here", with that
   reason. For `cuda-driver-update-required` and
   `cuda-driver-version-unknown`, the page explains the NVIDIA graphics driver

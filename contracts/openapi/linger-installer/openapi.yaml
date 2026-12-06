@@ -1322,6 +1322,14 @@ components:
           type: string
           pattern: '^\d+(?:\.\d+){0,2}$'
           description: On CUDA driver reasons, the installed NVIDIA driver version when known.
+        gpuVendor:
+          type: string
+          enum:
+            - amd
+            - intel
+            - none
+            - unknown
+          description: On gpu-unsupported, the detected non-supported GPU vendor class.
     SetupLocalModelsEstimate:
       type: object
       additionalProperties: false

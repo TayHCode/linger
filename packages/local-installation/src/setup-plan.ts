@@ -43,6 +43,7 @@ export function setupSelection(
     ? { runtime: "pi", modelSource: "local" }
     : { runtime: choice, modelSource: "runtime" };
 }
+export type SetupGpuVendor = "amd" | "intel" | "none" | "unknown";
 /**
  * One upstream stack reason. Clients pick their copy by `code` and its counts;
  * `message` is upstream diagnostic text for logs, never shown or matched on.
@@ -62,6 +63,8 @@ export interface SetupReason {
   requiredCudaVersion?: string;
   /** On CUDA driver reasons: the installed NVIDIA driver version when known. */
   driverVersion?: string;
+  /** On gpu-unsupported: the detected non-supported GPU vendor class. */
+  gpuVendor?: SetupGpuVendor;
 }
 /** Whether local models can install now, as the localmodels tool says. */
 export type LocalModelsState = "ready" | "blocked-now" | "unavailable";
@@ -219,6 +222,7 @@ interface UpstreamReport {
   facts: {
     platform: string;
     arch: string;
+    gpu_vendor_class?: unknown;
     ram: { total_bytes: number };
     disk: { free_bytes: number | null };
     gpus: {
@@ -242,6 +246,84 @@ interface UpstreamReport {
   };
 }
 export { LIBRARY_MODEL_ID } from "./setup-models.js";
+
+const SETUP_GPU_VENDORS = new Set<SetupGpuVendor>([
+  "amd",
+  "intel",
+  "none",
+  "unknown",
+]);
+
+export function parseGpuVendor(value: unknown): SetupGpuVendor | undefined {
+  return typeof value === "string" &&
+    SETUP_GPU_VENDORS.has(value as SetupGpuVendor)
+    ? (value as SetupGpuVendor)
+    : undefined;
+}
+
+function hasSupportedGpuHardware(facts: UpstreamReport["facts"]): boolean {
+  return (
+    facts.gpus.length > 0 ||
+    (facts.platform === "darwin" && facts.arch === "arm64")
+  );
+}
+
+function unsupportedGpuVendorFromLibrary(
+  library: Record<string, unknown> | undefined,
+): SetupGpuVendor | undefined {
+  if (
+    library?.schema !== "localmodels.library-status/v1" ||
+    !Array.isArray(library.models) ||
+    library.models.length === 0
+  ) {
+    return undefined;
+  }
+  let gpuVendor: SetupGpuVendor | undefined;
+  for (const raw of library.models) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+    const model = raw as Record<string, unknown>;
+    const modelState = typeof model.state === "string" ? model.state : "";
+    const availability =
+      model.availability &&
+      typeof model.availability === "object" &&
+      !Array.isArray(model.availability)
+        ? (model.availability as Record<string, unknown>)
+        : undefined;
+    if (
+      availability?.downloadable === true ||
+      modelState === "loaded" ||
+      modelState === "loading" ||
+      modelState === "downloading"
+    ) {
+      return undefined;
+    }
+    const reason =
+      availability?.reason &&
+      typeof availability.reason === "object" &&
+      !Array.isArray(availability.reason)
+        ? (availability.reason as Record<string, unknown>)
+        : undefined;
+    const code = typeof reason?.code === "string" ? reason.code : "";
+    if (code === "PLATFORM_UNSUPPORTED") continue;
+    if (code !== "GPU_UNSUPPORTED") return undefined;
+    const rowVendor = parseGpuVendor(reason?.gpu_vendor) ?? "unknown";
+    if (
+      gpuVendor === undefined ||
+      (gpuVendor === "unknown" && rowVendor !== "unknown")
+    ) {
+      gpuVendor = rowVendor;
+    }
+  }
+  return gpuVendor;
+}
+
+function unsupportedGpuVendorFromFacts(
+  facts: UpstreamReport["facts"],
+): SetupGpuVendor | undefined {
+  if (hasSupportedGpuHardware(facts)) return undefined;
+  const vendor = parseGpuVendor(facts.gpu_vendor_class);
+  return vendor && vendor !== "unknown" ? vendor : undefined;
+}
 
 function modelsFromInspectPayload(payload: {
   library?: Record<string, unknown>;
@@ -462,16 +544,21 @@ export async function inspectSetup(
       detectedCudaVersion,
       requiredCudaVersion,
       driverVersion,
-    }: SetupReason): SetupReason => ({
-      code,
-      message,
-      ...(ok(gpuIndex) ? { gpuIndex } : {}),
-      ...(ok(freeBytes) ? { freeBytes } : {}),
-      ...(ok(requiredBytes) ? { requiredBytes } : {}),
-      ...(version(detectedCudaVersion) ? { detectedCudaVersion } : {}),
-      ...(version(requiredCudaVersion) ? { requiredCudaVersion } : {}),
-      ...(version(driverVersion) ? { driverVersion } : {}),
-    });
+      gpuVendor,
+    }: SetupReason): SetupReason => {
+      const parsedGpuVendor = parseGpuVendor(gpuVendor);
+      return {
+        code,
+        message,
+        ...(ok(gpuIndex) ? { gpuIndex } : {}),
+        ...(ok(freeBytes) ? { freeBytes } : {}),
+        ...(ok(requiredBytes) ? { requiredBytes } : {}),
+        ...(version(detectedCudaVersion) ? { detectedCudaVersion } : {}),
+        ...(version(requiredCudaVersion) ? { requiredCudaVersion } : {}),
+        ...(version(driverVersion) ? { driverVersion } : {}),
+        ...(parsedGpuVendor ? { gpuVendor: parsedGpuVendor } : {}),
+      };
+    };
     const parseUpgrade = (
       raw: UpstreamUpgrade | null | undefined,
     ): SetupUpgrade | undefined => {
@@ -576,6 +663,32 @@ export async function inspectSetup(
         : daemonObservations
           ? recommendRuntimeFromDaemon(daemonObservations, "claude")
           : "claude";
+    const rawReasons = value.stack.reasons.map(sanitizeReason);
+    const onlyPlanUnavailable =
+      rawReasons.length > 0 &&
+      rawReasons.every((reason) => reason.code === "plan-unavailable");
+    const hasLibraryDocument =
+      payload.library?.schema === "localmodels.library-status/v1";
+    const unsupportedGpuVendor =
+      state === "unavailable" &&
+      onlyPlanUnavailable &&
+      !hasSupportedGpuHardware(value.facts)
+        ? (unsupportedGpuVendorFromLibrary(payload.library) ??
+          (hasLibraryDocument
+            ? undefined
+            : unsupportedGpuVendorFromFacts(value.facts)))
+        : undefined;
+    const reasons = unsupportedGpuVendor
+      ? rawReasons.map((reason) =>
+          reason.code === "plan-unavailable"
+            ? {
+                code: "gpu-unsupported",
+                message: reason.message,
+                gpuVendor: unsupportedGpuVendor,
+              }
+            : reason,
+        )
+      : rawReasons;
     return {
       hardware: {
         platform: value.facts.platform,
@@ -602,7 +715,7 @@ export async function inspectSetup(
           ? { hardwareCapable: value.stack.hardwareCapable }
           : {}),
         ...(memory ? { memory } : {}),
-        reasons: value.stack.reasons.map(sanitizeReason),
+        reasons,
         ...(capacity ? { basis: "capacity" as const } : {}),
         selectedGpuIndex: plan?.llm.placement.gpus[0]?.index ?? null,
         estimate: {

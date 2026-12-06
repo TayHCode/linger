@@ -733,6 +733,11 @@ export interface components {
       requiredCudaVersion?: string;
       /** @description On CUDA driver reasons, the installed NVIDIA driver version when known. */
       driverVersion?: string;
+      /**
+       * @description On gpu-unsupported, the detected non-supported GPU vendor class.
+       * @enum {string}
+       */
+      gpuVendor?: "amd" | "intel" | "none" | "unknown";
     };
     SetupLocalModelsEstimate: {
       downloadBytes: number | null;

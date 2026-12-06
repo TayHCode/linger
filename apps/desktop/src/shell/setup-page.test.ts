@@ -1043,6 +1043,31 @@ describe("setup page two-step welcome", () => {
         "Local models don't run on this system.",
       ],
       [
+        {
+          ...small,
+          reasons: [reason({ code: "gpu-unsupported", gpuVendor: "amd" })],
+        },
+        "AMD GPUs aren't supported for managed local models yet (NVIDIA GPU or Apple Silicon required). Use BYOK (including an existing local server) or Subscription instead.",
+      ],
+      [
+        {
+          ...small,
+          reasons: [reason({ code: "gpu-unsupported", gpuVendor: "intel" })],
+        },
+        "Intel GPUs aren't supported for managed local models yet (NVIDIA GPU or Apple Silicon required). Use BYOK (including an existing local server) or Subscription instead.",
+      ],
+      [
+        {
+          ...small,
+          reasons: [reason({ code: "gpu-unsupported", gpuVendor: "none" })],
+        },
+        "No supported GPU was detected for managed local models (NVIDIA GPU or Apple Silicon required). Use BYOK (including an existing local server) or Subscription instead.",
+      ],
+      [
+        { ...small, reasons: [reason({ code: "gpu-unsupported" })] },
+        "No supported GPU was detected for managed local models (NVIDIA GPU or Apple Silicon required). Use BYOK (including an existing local server) or Subscription instead.",
+      ],
+      [
         { ...small, reasons: [reason({ code: "a-new-code" })] },
         "This computer can't run a local model now.",
       ],

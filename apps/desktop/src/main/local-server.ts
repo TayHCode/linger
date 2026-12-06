@@ -100,6 +100,7 @@ import {
 } from "@linger/local-installation/setup-models";
 import {
   LIBRARY_MODEL_ID,
+  parseGpuVendor,
   type SetupChoice,
   type SetupMemory,
   setupChoices,
@@ -2501,6 +2502,7 @@ export class LocalServerModule implements Module {
         const value = version(reason[key]);
         return value !== null ? { [key]: value } : {};
       };
+      const vendor = parseGpuVendor(reason.gpuVendor);
       return {
         code: reason.code as string,
         ...counted("gpuIndex"),
@@ -2509,6 +2511,7 @@ export class LocalServerModule implements Module {
         ...versioned("detectedCudaVersion"),
         ...versioned("requiredCudaVersion"),
         ...versioned("driverVersion"),
+        ...(vendor !== undefined ? { gpuVendor: vendor } : {}),
       };
     });
     const reasonLog = listed.map(({ code, message }) =>

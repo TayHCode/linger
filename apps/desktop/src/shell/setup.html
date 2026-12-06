@@ -6506,6 +6506,12 @@
               : t("reasonCudaUnknown");
           case "unsupported-platform":
             return t("reasonUnsupported");
+          case "gpu-unsupported":
+            return reason.gpuVendor === "amd"
+              ? t("reasonGpuUnsupportedAmd")
+              : reason.gpuVendor === "intel"
+                ? t("reasonGpuUnsupportedIntel")
+                : t("reasonGpuUnsupported");
           // Blocked now, it names another inference app holding a Mac's
           // memory.
           case "plan-unavailable":

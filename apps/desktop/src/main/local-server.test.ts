@@ -293,7 +293,8 @@ if (args.includes("--prefetch-bifrost")) {
   process.stderr.write("Checked this computer in 1.5s.\n");
   const portBlocked = fs.existsSync(path.join(target, "port-in-use"));
   const oldDriver = !portBlocked && fs.existsSync(path.join(target, "old-driver"));
-  const lowMemory = eligible && !portBlocked && !oldDriver && fs.existsSync(path.join(target, "low-memory"));
+  const amdGpu = !portBlocked && !oldDriver && fs.existsSync(path.join(target, "amd-gpu"));
+  const lowMemory = eligible && !portBlocked && !oldDriver && !amdGpu && fs.existsSync(path.join(target, "low-memory"));
   const reasons = portBlocked
     ? [{ code: "gateway-port-in-use", message: "Gateway port 8080 is held by another process." }]
     : oldDriver
@@ -313,19 +314,32 @@ if (args.includes("--prefetch-bifrost")) {
           driverVersion: "[N/A]",
         },
       ]
+    : amdGpu
+    ? [
+        {
+          code: "gpu-unsupported",
+          message: "No supported GPU found on AMD Radeon RX 7800 XT.",
+          gpuVendor: "amd",
+        },
+        {
+          code: "gpu-unsupported",
+          message: "Malformed vendor prose.",
+          gpuVendor: "invalid-vendor-prose",
+        },
+      ]
     : eligible
     ? lowMemory
       ? [{ code: "free-memory-required", message: "Close other programs before installing.", freeBytes: 2899102924, requiredBytes: 13689304433 }]
       : []
     : [{ code: "facts-unavailable", message: "nvidia-smi was not found" }];
   // With the plan priced on capacity or temporarily blocked, the installer recommends a runtime.
-  const recommendation = eligible && !lowMemory && !oldDriver && !portBlocked ? "local-models" : "codex";
+  const recommendation = eligible && !lowMemory && !oldDriver && !portBlocked && !amdGpu ? "local-models" : "codex";
   const local = {
-    eligible: eligible && !lowMemory && !oldDriver && !portBlocked,
-    state: portBlocked || oldDriver || lowMemory ? "blocked-now" : eligible ? "ready" : "unavailable",
+    eligible: eligible && !lowMemory && !oldDriver && !portBlocked && !amdGpu,
+    state: portBlocked || oldDriver || lowMemory ? "blocked-now" : eligible && !amdGpu ? "ready" : "unavailable",
     ...(lowMemory ? { basis: "capacity", memory: { ramAvailableBytes: 2899102924, ramRequiredBytes: 13689304433 } } : {}),
   };
-  const finalEstimate = oldDriver || portBlocked ? { model: "", downloadBytes: null, diskBytes: null, memoryBytes: null } : estimate;
+  const finalEstimate = oldDriver || portBlocked || amdGpu ? { model: "", downloadBytes: null, diskBytes: null, memoryBytes: null } : estimate;
   // The model library's name for the plan, when a test asks for one.
   const libraryFile = path.join(target, "library-model");
   const libraryModel = fs.existsSync(libraryFile) ? fs.readFileSync(libraryFile, "utf8").trim() : undefined;
@@ -2999,6 +3013,29 @@ describe("LocalServerModule", () => {
       }),
     );
     info.mockRestore();
+  });
+
+  it("forwards validated gpuVendor on gpu-unsupported without leaking tool prose", async () => {
+    const f = fixture({ checkout: "/src" }, {}, (home) => {
+      mkdirSync(home, { recursive: true });
+      writeFileSync(path.join(home, "amd-gpu"), "");
+    });
+    await f.host.start();
+    f.module.inspect();
+    await waitForInstaller(() =>
+      expect(f.module.status().localModels).toMatchObject({
+        state: "checked",
+        eligible: false,
+        reasons: [
+          { code: "gpu-unsupported", gpuVendor: "amd" },
+          { code: "gpu-unsupported" },
+        ],
+        recommendation: "codex",
+      }),
+    );
+    const serialized = JSON.stringify(f.module.status());
+    expect(serialized).not.toContain("invalid-vendor-prose");
+    expect(serialized).not.toContain("AMD Radeon RX 7800 XT");
   });
 
   it("holds a local model that needs free memory until a check finds it", async () => {

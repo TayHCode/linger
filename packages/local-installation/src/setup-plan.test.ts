@@ -402,6 +402,532 @@ it("passes on validated CUDA driver versions and drops malformed values", async 
     ],
   });
 });
+it("maps plan-unavailable to gpu-unsupported with vendor when library reports GPU_UNSUPPORTED", async () => {
+  const value = upstream(false);
+  const report = await inspectWithoutDaemon({
+    runDaemon: vi.fn(async () => ({
+      code: 0,
+      stdout: JSON.stringify({
+        schema: "linger.localmodels-setup-inspect/v1",
+        ok: true,
+        forks: 1,
+        include_models: true,
+        report: {
+          ...value,
+          facts: {
+            ...value.facts,
+            platform: "win32",
+            arch: "x64",
+            gpu_vendor_class: "amd",
+            gpus: [],
+          },
+          stack: {
+            available: false,
+            state: "unavailable",
+            hardwareCapable: false,
+            reasons: [
+              {
+                code: "plan-unavailable",
+                message: "no candidate fits this machine",
+              },
+            ],
+            plan: null,
+          },
+        },
+        library: {
+          schema: "localmodels.library-status/v1",
+          models: [
+            {
+              id: "qwen4:UD-IQ2_XS",
+              name: "Qwen4",
+              download_bytes: 12_000_000_000,
+              fit: "none",
+              availability: {
+                downloadable: false,
+                reason: { code: "GPU_UNSUPPORTED", gpu_vendor: "amd" },
+              },
+            },
+          ],
+        },
+      }),
+      stderr: "",
+    })),
+  });
+  expect(report.localModels).toMatchObject({
+    eligible: false,
+    state: "unavailable",
+    reasons: [
+      {
+        code: "gpu-unsupported",
+        message: "no candidate fits this machine",
+        gpuVendor: "amd",
+      },
+    ],
+  });
+});
+it("falls back to facts.gpu_vendor_class when library status is absent, without masking memory or driver refusals", async () => {
+  const value = upstream(false);
+  const amdWithoutLibrary = await inspectWithoutDaemon({
+    runDaemon: runner({
+      ...value,
+      facts: {
+        ...value.facts,
+        platform: "win32",
+        arch: "x64",
+        gpu_vendor_class: "intel",
+        gpus: [],
+      },
+      stack: {
+        available: false,
+        state: "unavailable",
+        reasons: [{ code: "plan-unavailable", message: "no plan" }],
+        plan: null,
+      },
+    }),
+  });
+  expect(amdWithoutLibrary.localModels.reasons).toEqual([
+    { code: "gpu-unsupported", message: "no plan", gpuVendor: "intel" },
+  ]);
+
+  const memoryInsufficientLibrary = await inspectWithoutDaemon({
+    runDaemon: vi.fn(async () => ({
+      code: 0,
+      stdout: JSON.stringify({
+        schema: "linger.localmodels-setup-inspect/v1",
+        ok: true,
+        forks: 1,
+        include_models: true,
+        report: {
+          ...value,
+          facts: {
+            ...value.facts,
+            platform: "win32",
+            arch: "x64",
+            gpu_vendor_class: "amd",
+            gpus: [],
+          },
+          stack: {
+            available: false,
+            state: "unavailable",
+            reasons: [{ code: "plan-unavailable", message: "not enough RAM" }],
+            plan: null,
+          },
+        },
+        library: {
+          schema: "localmodels.library-status/v1",
+          models: [
+            {
+              id: "qwen4:UD-IQ2_XS",
+              name: "Qwen4",
+              download_bytes: 12_000_000_000,
+              fit: "none",
+              availability: {
+                downloadable: false,
+                reason: { code: "MEMORY_INSUFFICIENT" },
+              },
+            },
+          ],
+        },
+      }),
+      stderr: "",
+    })),
+  });
+  expect(memoryInsufficientLibrary.localModels.reasons).toEqual([
+    { code: "plan-unavailable", message: "not enough RAM" },
+  ]);
+
+  const driverBlockedLibrary = await inspectWithoutDaemon({
+    runDaemon: vi.fn(async () => ({
+      code: 0,
+      stdout: JSON.stringify({
+        schema: "linger.localmodels-setup-inspect/v1",
+        ok: true,
+        forks: 1,
+        include_models: true,
+        report: {
+          ...value,
+          stack: {
+            available: false,
+            state: "unavailable",
+            reasons: [{ code: "plan-unavailable", message: "driver old" }],
+            plan: null,
+          },
+        },
+        library: {
+          schema: "localmodels.library-status/v1",
+          models: [
+            {
+              id: "m1:Q4",
+              name: "M1",
+              download_bytes: 4_000_000_000,
+              fit: "none",
+              availability: {
+                downloadable: false,
+                reason: { code: "DRIVER_UPDATE_REQUIRED" },
+              },
+            },
+            {
+              id: "m2:Q4",
+              name: "M2",
+              download_bytes: 4_000_000_000,
+              fit: "none",
+              availability: {
+                downloadable: false,
+                reason: { code: "GPU_UNSUPPORTED", gpu_vendor: "amd" },
+              },
+            },
+          ],
+        },
+      }),
+      stderr: "",
+    })),
+  });
+  expect(driverBlockedLibrary.localModels.reasons).toEqual([
+    { code: "plan-unavailable", message: "driver old" },
+  ]);
+
+  const heldState = await inspectWithoutDaemon({
+    runDaemon: runner({
+      ...value,
+      facts: {
+        ...value.facts,
+        platform: "win32",
+        arch: "x64",
+        gpu_vendor_class: "amd",
+        gpus: [],
+      },
+      stack: {
+        available: false,
+        state: "blocked-now",
+        reasons: [{ code: "plan-unavailable", message: "held" }],
+        plan: null,
+      },
+    }),
+  });
+  expect(heldState.localModels.reasons).toEqual([
+    { code: "plan-unavailable", message: "held" },
+  ]);
+
+  const directReason = await inspectWithoutDaemon({
+    runDaemon: runner({
+      ...value,
+      stack: {
+        available: false,
+        state: "unavailable",
+        reasons: [
+          {
+            code: "gpu-unsupported",
+            message: "unsupported",
+            gpuVendor: "none",
+          },
+          {
+            code: "gpu-unsupported",
+            message: "bad vendor",
+            gpuVendor: "invalid-prose" as never,
+          },
+        ],
+        plan: null,
+      },
+    }),
+  });
+  expect(directReason.localModels.reasons).toEqual([
+    { code: "gpu-unsupported", message: "unsupported", gpuVendor: "none" },
+    { code: "gpu-unsupported", message: "bad vendor" },
+  ]);
+
+  const mixedMemoryAndGpuLibrary = await inspectWithoutDaemon({
+    runDaemon: vi.fn(async () => ({
+      code: 0,
+      stdout: JSON.stringify({
+        schema: "linger.localmodels-setup-inspect/v1",
+        ok: true,
+        forks: 1,
+        include_models: true,
+        report: {
+          ...value,
+          facts: {
+            ...value.facts,
+            platform: "win32",
+            arch: "x64",
+            gpu_vendor_class: "amd",
+            gpus: [],
+          },
+          stack: {
+            available: false,
+            state: "unavailable",
+            reasons: [{ code: "plan-unavailable", message: "no plan" }],
+            plan: null,
+          },
+        },
+        library: {
+          schema: "localmodels.library-status/v1",
+          models: [
+            {
+              id: "m1:Q4",
+              name: "M1",
+              download_bytes: 4_000_000_000,
+              fit: "none",
+              availability: {
+                downloadable: false,
+                reason: { code: "MEMORY_INSUFFICIENT" },
+              },
+            },
+            {
+              id: "m2:Q4",
+              name: "M2",
+              download_bytes: 4_000_000_000,
+              fit: "none",
+              availability: {
+                downloadable: false,
+                reason: { code: "GPU_UNSUPPORTED", gpu_vendor: "amd" },
+              },
+            },
+          ],
+        },
+      }),
+      stderr: "",
+    })),
+  });
+  expect(mixedMemoryAndGpuLibrary.localModels.reasons).toEqual([
+    { code: "plan-unavailable", message: "no plan" },
+  ]);
+
+  const lowVramNvidiaAndAppleSilicon = await Promise.all(
+    [
+      {
+        platform: "win32",
+        arch: "x64",
+        gpus: [
+          {
+            index: 0,
+            name: "NVIDIA GeForce GTX 1650",
+            total_bytes: 4_294_967_296,
+            free_bytes: 3_221_225_472,
+          },
+        ],
+      },
+      { platform: "darwin", arch: "arm64", gpus: [] },
+    ].map((hostFacts) =>
+      inspectWithoutDaemon({
+        runDaemon: vi.fn(async () => ({
+          code: 0,
+          stdout: JSON.stringify({
+            schema: "linger.localmodels-setup-inspect/v1",
+            ok: true,
+            forks: 1,
+            include_models: true,
+            report: {
+              ...value,
+              facts: { ...value.facts, ...hostFacts },
+              stack: {
+                available: false,
+                state: "unavailable",
+                reasons: [{ code: "plan-unavailable", message: "too small" }],
+                plan: null,
+              },
+            },
+            library: {
+              schema: "localmodels.library-status/v1",
+              models: [
+                {
+                  id: "m1:Q4",
+                  name: "M1",
+                  download_bytes: 4_000_000_000,
+                  fit: "none",
+                  availability: {
+                    downloadable: false,
+                    reason: { code: "GPU_UNSUPPORTED", gpu_vendor: "none" },
+                  },
+                },
+              ],
+            },
+          }),
+          stderr: "",
+        })),
+      }),
+    ),
+  );
+  for (const item of lowVramNvidiaAndAppleSilicon) {
+    expect(item.localModels.reasons).toEqual([
+      { code: "plan-unavailable", message: "too small" },
+    ]);
+  }
+
+  const mixedStackReasons = await inspectWithoutDaemon({
+    runDaemon: runner({
+      ...value,
+      facts: {
+        ...value.facts,
+        platform: "win32",
+        arch: "x64",
+        gpu_vendor_class: "amd",
+        gpus: [],
+      },
+      stack: {
+        available: false,
+        state: "unavailable",
+        reasons: [
+          {
+            code: "gpu-memory-required",
+            message: "GPU memory low",
+            gpuIndex: 0,
+            freeBytes: 1_000,
+            requiredBytes: 2_000,
+          },
+          { code: "plan-unavailable", message: "no plan" },
+        ],
+        plan: null,
+      },
+    }),
+  });
+  expect(mixedStackReasons.localModels.reasons).toEqual([
+    {
+      code: "gpu-memory-required",
+      message: "GPU memory low",
+      gpuIndex: 0,
+      freeBytes: 1_000,
+      requiredBytes: 2_000,
+    },
+    { code: "plan-unavailable", message: "no plan" },
+  ]);
+});
+it("ignores PLATFORM_UNSUPPORTED rows when classifying GPU_UNSUPPORTED without remapping platform-only catalogs", async () => {
+  const value = upstream(false);
+  const runLibrary = (models: unknown[]) =>
+    inspectWithoutDaemon({
+      runDaemon: vi.fn(async () => ({
+        code: 0,
+        stdout: JSON.stringify({
+          schema: "linger.localmodels-setup-inspect/v1",
+          ok: true,
+          forks: 1,
+          include_models: true,
+          report: {
+            ...value,
+            facts: {
+              ...value.facts,
+              platform: "win32",
+              arch: "x64",
+              gpu_vendor_class: "amd",
+              gpus: [],
+            },
+            stack: {
+              available: false,
+              state: "unavailable",
+              reasons: [{ code: "plan-unavailable", message: "no plan" }],
+              plan: null,
+            },
+          },
+          library: {
+            schema: "localmodels.library-status/v1",
+            models,
+          },
+        }),
+        stderr: "",
+      })),
+    });
+
+  const mixedPlatformAndGpu = await runLibrary([
+    {
+      id: "mlx-only:Q4",
+      name: "MLX Only",
+      download_bytes: 4_000_000_000,
+      fit: "none",
+      availability: {
+        downloadable: false,
+        reason: { code: "PLATFORM_UNSUPPORTED" },
+      },
+    },
+    {
+      id: "qwen4:UD-IQ2_XS",
+      name: "Qwen4",
+      download_bytes: 12_000_000_000,
+      fit: "none",
+      availability: {
+        downloadable: false,
+        reason: { code: "GPU_UNSUPPORTED", gpu_vendor: "amd" },
+      },
+    },
+  ]);
+  expect(mixedPlatformAndGpu.localModels.reasons).toEqual([
+    { code: "gpu-unsupported", message: "no plan", gpuVendor: "amd" },
+  ]);
+
+  const onlyPlatformUnsupported = await runLibrary([
+    {
+      id: "mlx-only:Q4",
+      name: "MLX Only",
+      download_bytes: 4_000_000_000,
+      fit: "none",
+      availability: {
+        downloadable: false,
+        reason: { code: "PLATFORM_UNSUPPORTED" },
+      },
+    },
+  ]);
+  expect(onlyPlatformUnsupported.localModels.reasons).toEqual([
+    { code: "plan-unavailable", message: "no plan" },
+  ]);
+});
+it("prefers a specific GPU vendor when an earlier GPU_UNSUPPORTED row omits gpu_vendor", async () => {
+  const value = upstream(false);
+  const report = await inspectWithoutDaemon({
+    runDaemon: vi.fn(async () => ({
+      code: 0,
+      stdout: JSON.stringify({
+        schema: "linger.localmodels-setup-inspect/v1",
+        ok: true,
+        forks: 1,
+        include_models: true,
+        report: {
+          ...value,
+          facts: {
+            ...value.facts,
+            platform: "win32",
+            arch: "x64",
+            gpu_vendor_class: "amd",
+            gpus: [],
+          },
+          stack: {
+            available: false,
+            state: "unavailable",
+            reasons: [{ code: "plan-unavailable", message: "no plan" }],
+            plan: null,
+          },
+        },
+        library: {
+          schema: "localmodels.library-status/v1",
+          models: [
+            {
+              id: "m1:Q4",
+              name: "M1",
+              download_bytes: 4_000_000_000,
+              fit: "none",
+              availability: {
+                downloadable: false,
+                reason: { code: "GPU_UNSUPPORTED" },
+              },
+            },
+            {
+              id: "m2:Q4",
+              name: "M2",
+              download_bytes: 4_000_000_000,
+              fit: "none",
+              availability: {
+                downloadable: false,
+                reason: { code: "GPU_UNSUPPORTED", gpu_vendor: "amd" },
+              },
+            },
+          ],
+        },
+      }),
+      stderr: "",
+    })),
+  });
+  expect(report.localModels.reasons).toEqual([
+    { code: "gpu-unsupported", message: "no plan", gpuVendor: "amd" },
+  ]);
+});
 it("fails explicitly and redacts tool output when upstream is unavailable or malformed", async () => {
   for (const response of [
     { code: 1, stdout: "private token", stderr: "secret" },

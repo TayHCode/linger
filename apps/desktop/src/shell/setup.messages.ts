@@ -176,6 +176,12 @@ export const setupMessages = defineMessages("setup", {
   reasonCudaUnknown:
     "Linger couldn't read the CUDA version from your NVIDIA driver. Update or reinstall your NVIDIA driver, then choose Check again.",
   reasonUnsupported: "Local models don't run on this system.",
+  reasonGpuUnsupportedAmd:
+    "AMD GPUs aren't supported for managed local models yet (NVIDIA GPU or Apple Silicon required). Use BYOK (including an existing local server) or Subscription instead.",
+  reasonGpuUnsupportedIntel:
+    "Intel GPUs aren't supported for managed local models yet (NVIDIA GPU or Apple Silicon required). Use BYOK (including an existing local server) or Subscription instead.",
+  reasonGpuUnsupported:
+    "No supported GPU was detected for managed local models (NVIDIA GPU or Apple Silicon required). Use BYOK (including an existing local server) or Subscription instead.",
   reasonPlanHeld: "Another app is using the memory it needs. Quit it.",
   reasonPlanUnavailable: "No local model fits this computer.",
   reasonHeld: "Not enough free memory. Close other apps.",

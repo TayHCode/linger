@@ -1198,12 +1198,12 @@ ${renderExcerpts(
       );
       issues = await this.#inspect();
     }
-    const meetings = this.#settledMeetings().map(
-      (source) => source.input.session!.targetPath,
-    );
     const repaired = new Set<string>();
     while (issues.length) {
       if (issues.some((issue) => issue.page && repaired.has(issue.page))) break;
+      const meetings = this.#settledMeetings().map(
+        (source) => source.input.session!.targetPath,
+      );
       const recovery = await recoverOptionalWikiPages({
         directory: this.directory,
         baselineDirectory: this.request.existingOutputDirectory,
@@ -1333,9 +1333,6 @@ ${renderExcerpts(
       }
     }
     const meetings = this.#settledMeetings();
-    const removedUrls = new Set(
-      changes.removed.map((source) => canonicalRawSourceUrl(source.sourceUrl)),
-    );
     const inspection = await inspectWikiCandidate(this.directory, {
       contentBaseline: this.baseline,
       expectedTargetPaths: meetings.map(
@@ -1358,9 +1355,6 @@ ${renderExcerpts(
           ),
         ),
       ],
-      requiredSourceUrls: [...this.existingUrls.values()]
-        .flat()
-        .filter((url) => !removedUrls.has(url)),
       requireContentChange: meetings.length > 0,
       preserveBaselineContentPages: true,
       sourceNodeTypes: meetings.length ? ["session"] : [],

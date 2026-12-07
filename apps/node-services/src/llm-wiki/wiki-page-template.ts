@@ -19,7 +19,11 @@ import {
   type PersonalWikiNodeType,
 } from "./personal-wiki-node-types.js";
 import { isRecord } from "@linger/service-kit";
-import { isRawSourceUrl, rawSourceReference } from "./personal-wiki-policy.js";
+import {
+  canonicalRawSourceUrl,
+  isRawSourceUrl,
+  rawSourceReference,
+} from "./personal-wiki-policy.js";
 
 /**
  * A page JSON the model must repair. The code tells the correction loop whether
@@ -1181,17 +1185,27 @@ function reconcileEntitySections(
     const message = `Wiki page update: fix every issue below in your draft and resend it in full; keep the rest of the draft as it is.\n${issues.map((issue) => `- ${issue.replaceAll("\n", "\n  ")}`).join("\n")}`;
     throw evidenceIssue ? evidenceError(message) : structureError(message);
   }
-  // A page written before tracked sections is restructured in one write; its
-  // cited sources must survive, as for a rewritten summary.
-  if (prior && !prior.items) {
-    const cited = new Set(Object.values(bodies).flatMap(citedRefs));
-    const dropped = [
-      ...new Set(Object.values(prior.sections).flatMap(citedRefs)),
-    ].filter((ref) => !cited.has(ref) && !removedRefs.has(ref));
-    if (dropped.length)
-      throw evidenceError(
-        `Wiki page update: restructuring this page dropped ${dropped.join(", ")}; carry the facts those sources support into the new sections, or list them in a summary section's "removed_refs" and explain why in its "reason"`,
+  // A page written before tracked sections, or a tracked page carrying renamed
+  // legacy non-Change-Log H2 sections, drops unschema'd sections in one write;
+  // their cited sources must survive, as for a rewritten summary.
+  if (prior) {
+    const legacySections = Object.entries(prior.sections)
+      .filter(
+        ([heading]) =>
+          heading !== ENTITY_SECTIONS.changeLog &&
+          (!prior.items || !(heading in definition.sectionRules)),
+      )
+      .map(([, text]) => text);
+    if (legacySections.length) {
+      const cited = new Set(Object.values(bodies).flatMap(citedRefs));
+      const dropped = [...new Set(legacySections.flatMap(citedRefs))].filter(
+        (ref) => !cited.has(ref) && !removedRefs.has(ref),
       );
+      if (dropped.length)
+        throw evidenceError(
+          `Wiki page update: restructuring this page dropped ${dropped.join(", ")}; carry the facts those sources support into the new sections, or list them in a summary section's "removed_refs" and explain why in its "reason"`,
+        );
+    }
   }
   const log = definition.sections.find(
     (heading) => definition.sectionRules[heading]!.update === "generated",
@@ -1424,14 +1438,17 @@ function priorPage(
 ): PriorPage | undefined {
   if (!fields) return undefined;
   const byResource = new Map(
-    [...references].map(([ref, resource]) => [resource, ref]),
+    [...references].map(([ref, resource]) => [
+      canonicalRawSourceUrl(resource),
+      ref,
+    ]),
   );
   const refByLabel = new Map<string, string>();
   for (const source of Array.isArray(fields.sources) ? fields.sources : []) {
-    const ref = isRecord(source)
-      ? byResource.get(String(source.resource))
-      : undefined;
-    if (ref) refByLabel.set(String(source.id), ref);
+    if (!isRecord(source) || typeof source.resource !== "string") continue;
+    const label = source.id ?? source.label;
+    const ref = byResource.get(canonicalRawSourceUrl(source.resource));
+    if (ref && typeof label === "string") refByLabel.set(label, ref);
   }
   const body = content.replace(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/u, "");
   const headings = [...body.matchAll(/^##\s+(.+?)\s*$/gmu)];

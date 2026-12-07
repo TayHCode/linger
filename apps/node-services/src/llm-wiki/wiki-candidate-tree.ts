@@ -9,13 +9,18 @@ import {
 import { join, posix } from "node:path";
 
 import { parseFrontmatterFields } from "openwiki/dist/okf/frontmatter.js";
-import { isNodeError } from "@linger/service-kit";
+import { isNodeError, isRecord } from "@linger/service-kit";
 
 import { isComputerOffline, ModelCallError } from "../runtime-model-call.js";
-import { checkpointTree } from "./actor-wiki/wiki-workspace.js";
+import {
+  checkpointTree,
+  isPublishableWikiMarkdownPath,
+} from "./actor-wiki/wiki-workspace.js";
 import { ActorAssetError } from "./actor-wiki/actor-asset-client.js";
 import { wikiLogger } from "./log.js";
 import {
+  canonicalRawSourceUrl,
+  isRawSourceUrl,
   OMITTED_PERSONAL_PAGES,
   rawSourceUrlsIn,
 } from "./personal-wiki-policy.js";
@@ -199,9 +204,23 @@ export async function existingTeamHubSourceUrlsByPage(
 ): Promise<Map<string, string[]>> {
   const resourcesByPage = new Map<string, string[]>();
   for (const relativePath of paths) {
-    if (!relativePath.endsWith(".md") || isIndexPage(relativePath)) continue;
+    if (
+      !isPublishableWikiMarkdownPath(relativePath) ||
+      isIndexPage(relativePath)
+    )
+      continue;
     const content = await readFile(join(directory, relativePath), "utf8");
-    const resources = new Set(rawSourceUrlsIn(content));
+    const resources = new Set(
+      rawSourceUrlsIn(content).map(canonicalRawSourceUrl),
+    );
+    const fields = parseFrontmatterFields(content);
+    for (const source of Array.isArray(fields?.sources) ? fields.sources : []) {
+      if (!isRecord(source) || typeof source.resource !== "string") continue;
+      const label = source.id ?? source.label;
+      if (label !== undefined && typeof label !== "string") continue;
+      const canonical = canonicalRawSourceUrl(source.resource);
+      if (isRawSourceUrl(canonical)) resources.add(canonical);
+    }
     if (resources.size > 0) {
       resourcesByPage.set(relativePath, [...resources].sort());
     }

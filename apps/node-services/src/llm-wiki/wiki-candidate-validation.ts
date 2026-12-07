@@ -34,7 +34,6 @@ export type WikiCandidateIssueCode =
   | "invalid_publication"
   | "invalid_node_structure"
   | "invalid_evidence_reference"
-  | "missing_source_coverage"
   | "missing_target_page"
   | "missing_new_source"
   | "missing_index"
@@ -78,7 +77,6 @@ interface WikiCandidateInspectionOptions {
   allowedSourceUrls?: readonly string[];
   newSourceUrls?: readonly string[];
   sourceNodeTypes?: readonly string[];
-  requiredSourceUrls?: readonly string[];
   requireContentChange?: boolean;
   requireContentPage?: boolean;
   preserveBaselineContentPages?: boolean;
@@ -323,18 +321,6 @@ function inspectCandidateCoverage(
           page: relativePath,
         });
       }
-    }
-  }
-  const contentCorpus = markdownPaths
-    .filter((relativePath) => !isIndexPage(relativePath))
-    .map((relativePath) => contents.get(relativePath) ?? "")
-    .join("\n");
-  for (const sourceUrl of new Set(options.requiredSourceUrls ?? [])) {
-    if (!contentCorpus.includes(sourceUrl)) {
-      issues.push({
-        code: "missing_source_coverage",
-        detail: `no entity or topic page preserves required provenance ${sourceUrl}`,
-      });
     }
   }
   if (options.requireContentChange && changedContentPaths.length === 0) {

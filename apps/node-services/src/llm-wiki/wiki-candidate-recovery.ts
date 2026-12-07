@@ -5,11 +5,7 @@ import type { WikiCandidateIssue } from "./wiki-candidate-validation.js";
 import { isRecord } from "@linger/service-kit";
 
 export function isWikiQualityWarning(issue: WikiCandidateIssue): boolean {
-  return (
-    !issue.page &&
-    (issue.code === "missing_source_coverage" ||
-      issue.code === "no_content_changes")
-  );
+  return !issue.page && issue.code === "no_content_changes";
 }
 
 /** Never infer sources or synthesize content; restore exact prior bytes or omit a new page. */

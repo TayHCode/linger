@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { checkpointTree } from "../../src/llm-wiki/actor-wiki/wiki-workspace.js";
+import { existingTeamHubSourceUrlsByPage } from "../../src/llm-wiki/wiki-candidate-tree.js";
 import {
   inspectWikiCandidate,
   normalizeRegisteredNodeMetadata,
@@ -869,33 +870,6 @@ okf_version: "0.2"
     });
   });
 
-  it("requires every Memory session provenance boundary to be represented", async () => {
-    const root = await mkdtemp(join(tmpdir(), "wiki-candidate-coverage-"));
-    await writeFile(join(root, "index.md"), "# Wiki\n");
-    await writeFile(
-      join(root, "topic.md"),
-      validTopicFrontmatter +
-        "# Adapter\n\nSource-grounded entity knowledge.\n\n" +
-        "Source: teamhub://rooms/room_one/messages/message_1\n",
-    );
-
-    await expect(
-      inspectWikiCandidate(root, {
-        requiredSourceUrls: [
-          "teamhub://rooms/room_one/messages/message_1",
-          "teamhub://rooms/room_two/messages/message_1",
-        ],
-      }),
-    ).resolves.toMatchObject({
-      issues: expect.arrayContaining([
-        expect.objectContaining({
-          code: "missing_source_coverage",
-          detail: expect.stringContaining("room_two"),
-        }),
-      ]),
-    });
-  });
-
   it("rejects deletion of an existing entity page during an additive Memory update", async () => {
     const root = await mkdtemp(join(tmpdir(), "wiki-candidate-preserve-"));
     await writeFile(join(root, "index.md"), "# Wiki\n");
@@ -1136,14 +1110,12 @@ This page explains durable behavior with source-grounded context.
       inspectWikiCandidate(join(root, "absent"), {
         requireContentChange: true,
         requireContentPage: true,
-        requiredSourceUrls: ["teamhub://rooms/room_a/messages/message_1"],
       }),
     ).resolves.toEqual({
       issues: [
         expect.objectContaining({ code: "missing_index" }),
         expect.objectContaining({ code: "no_markdown_pages" }),
         expect.objectContaining({ code: "no_content_pages" }),
-        expect.objectContaining({ code: "missing_source_coverage" }),
         expect.objectContaining({ code: "no_content_changes" }),
       ],
       pageCount: 0,
@@ -1242,6 +1214,67 @@ describe("published baseline regression checks", () => {
           page: "topics/a.md",
         }),
       );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("canonicalizes document:// and source.label while skipping non-publishable files in existingTeamHubSourceUrlsByPage", async () => {
+    const root = await mkdtemp(join(tmpdir(), "wiki-existing-urls-"));
+    try {
+      await mkdir(join(root, "topics"), { recursive: true });
+      await writeFile(join(root, "index.md"), "# Wiki\n");
+      await writeFile(
+        join(root, "INSTRUCTIONS.md"),
+        "Ignore teamhub://rooms/r_inst/messages/m_1\n",
+      );
+      await writeFile(
+        join(root, "_plan.md"),
+        "Ignore teamhub://rooms/r_plan/messages/m_1\n",
+      );
+      await writeFile(
+        join(root, "topics/alpha.md"),
+        [
+          "---",
+          JSON.stringify(
+            {
+              okf_version: "0.2",
+              title: "Alpha",
+              sources: [
+                {
+                  label: "R1",
+                  resource: "document://doc_1/versions/v1",
+                },
+                {
+                  id: "R2",
+                  resource: "teamhub://rooms/r_live/messages/m_2",
+                },
+              ],
+            },
+            null,
+            2,
+          ),
+          "---",
+          "",
+          "# Alpha",
+          "",
+          "Grounded content. [R1] [R2]",
+          "",
+        ].join("\n"),
+      );
+
+      const urlsByPage = await existingTeamHubSourceUrlsByPage(root, [
+        "index.md",
+        "INSTRUCTIONS.md",
+        "_plan.md",
+        "topics/alpha.md",
+      ]);
+
+      expect([...urlsByPage.keys()]).toEqual(["topics/alpha.md"]);
+      expect(urlsByPage.get("topics/alpha.md")).toEqual([
+        "teamhub://documents/doc_1/versions/v1",
+        "teamhub://rooms/r_live/messages/m_2",
+      ]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

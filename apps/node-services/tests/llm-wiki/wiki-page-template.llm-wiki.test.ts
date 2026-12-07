@@ -1380,4 +1380,187 @@ describe("the page a writer sees", () => {
       next.split("## Interaction History\n\n")[1]!.split("\n").slice(0, 2),
     ).toEqual(["- Call 4 [R2]", "- Call 1 [R1]"]);
   });
+
+  it("canonicalizes document:// resources and reads legacy source.label in priorPage", () => {
+    const docRefs = new Map([
+      ["raw:D1", "teamhub://documents/doc_alpha/versions/v1"],
+      ["raw:D2", "document://doc_beta/versions/v2"],
+    ]);
+    const legacy = [
+      "---",
+      JSON.stringify(
+        {
+          okf_version: "0.2",
+          node_type: "contact",
+          title: "Alpha",
+          description: "Grounded summary.",
+          contact_name: "Alpha",
+          organization: "Acme",
+          aliases: [],
+          sources: [
+            {
+              label: "R1",
+              resource: "document://doc_alpha/versions/v1",
+            },
+            {
+              id: "R2",
+              resource: "teamhub://documents/doc_beta/versions/v2",
+            },
+          ],
+          items: { Related: [], "Interaction History": ["i1"] },
+        },
+        null,
+        2,
+      ),
+      "---",
+      "",
+      "# Alpha",
+      "",
+      "## Basic Info",
+      "",
+      "Works at Acme. [R1]",
+      "",
+      "## Relationship Context",
+      "",
+      "Partner. [R2]",
+      "",
+      "## Collaboration Style",
+      "",
+      "Direct. [R1]",
+      "",
+      "## Needs And Interests",
+      "",
+      "Clarity. [R2]",
+      "",
+      "## Related",
+      "",
+      "(none)",
+      "",
+      "## Interaction History",
+      "",
+      "- Call 1 [R1]",
+      "",
+      "## Change Log",
+      "",
+      "- 2026-10-01 Created.",
+      "",
+    ].join("\n");
+
+    const view = wikiPageForModel(path, legacy, docRefs);
+    expect(view).toContain("Works at Acme. [[source:raw:D1]]");
+    expect(view).toContain("Partner. [[source:raw:D2]]");
+    expect(view).toContain("- [i1] Call 1 [[source:raw:D1]]");
+  });
+
+  it("guards dropped citations from renamed legacy H2 sections on tracked entity pages", () => {
+    const keep = { keep: true };
+    const trackedWithLegacyH2 = [
+      "---",
+      JSON.stringify(
+        {
+          okf_version: "0.2",
+          node_type: "contact",
+          title: "Alpha",
+          description: "Grounded summary.",
+          contact_name: "Alpha",
+          organization: "Acme",
+          aliases: [],
+          sources: [
+            { id: "R1", resource: references.get("raw:S1") },
+            { id: "R2", resource: references.get("raw:S2") },
+          ],
+          items: { Related: [], "Interaction History": ["i1"] },
+        },
+        null,
+        2,
+      ),
+      "---",
+      "",
+      "# Alpha",
+      "",
+      "## Basic Info",
+      "",
+      "Works at Acme. [R1]",
+      "",
+      "## Relationship Context",
+      "",
+      "Partner. [R1]",
+      "",
+      "## Collaboration Style",
+      "",
+      "Direct. [R1]",
+      "",
+      "## Needs And Interests",
+      "",
+      "Clarity. [R1]",
+      "",
+      "## Related",
+      "",
+      "(none)",
+      "",
+      "## Interaction History",
+      "",
+      "- Call 1 [R1]",
+      "",
+      "## Legacy Notes",
+      "",
+      "Historical commitment. [R2]",
+      "",
+      "## Change Log",
+      "",
+      "- 2026-10-01 Created.",
+      "",
+    ].join("\n");
+
+    expect(() =>
+      renderWikiPage(
+        path,
+        {
+          title: "Alpha",
+          description: "Grounded summary.",
+          fields: { contact_name: "Alpha", organization: "Acme", aliases: [] },
+          sections: {
+            "Basic Info": keep,
+            "Relationship Context": keep,
+            "Collaboration Style": keep,
+            "Needs And Interests": keep,
+            Related: [],
+            "Interaction History": [],
+          },
+          source_refs: ["raw:S1"],
+          relations: {},
+        },
+        references,
+        trackedWithLegacyH2,
+        new Date("2026-10-02T00:00:00Z"),
+      ),
+    ).toThrow(/restructuring this page dropped raw:S2/);
+
+    const carried = renderWikiPage(
+      path,
+      {
+        title: "Alpha",
+        description: "Grounded summary.",
+        fields: { contact_name: "Alpha", organization: "Acme", aliases: [] },
+        sections: {
+          "Basic Info": keep,
+          "Relationship Context": {
+            text: "Partner with historical commitment. [[source:raw:S1]] [[source:raw:S2]]",
+            reason: "Folded legacy notes section into Relationship Context.",
+          },
+          "Collaboration Style": keep,
+          "Needs And Interests": keep,
+          Related: [],
+          "Interaction History": [],
+        },
+        source_refs: ["raw:S1", "raw:S2"],
+        relations: {},
+      },
+      references,
+      trackedWithLegacyH2,
+      new Date("2026-10-02T00:00:00Z"),
+    );
+    expect(carried).toContain("Partner with historical commitment.");
+    expect(carried).not.toContain("## Legacy Notes");
+  });
 });

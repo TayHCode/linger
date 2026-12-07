@@ -216,8 +216,6 @@ export async function existingTeamHubSourceUrlsByPage(
     const fields = parseFrontmatterFields(content);
     for (const source of Array.isArray(fields?.sources) ? fields.sources : []) {
       if (!isRecord(source) || typeof source.resource !== "string") continue;
-      const label = source.id ?? source.label;
-      if (label !== undefined && typeof label !== "string") continue;
       const canonical = canonicalRawSourceUrl(source.resource);
       if (isRawSourceUrl(canonical)) resources.add(canonical);
     }

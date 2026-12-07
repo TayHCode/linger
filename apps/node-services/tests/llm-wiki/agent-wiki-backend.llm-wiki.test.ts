@@ -472,6 +472,57 @@ describe("AgentWikiBackend", () => {
     expect(files).not.toContain("sessions/2026-11-03/rec1.md");
   });
 
+  it("recomputes settled meetings inside recovery when a meeting-routed entity page fails validation", async () => {
+    const model = fakeModel();
+    const answer = model.modelCall;
+    const modelCall = stubModelCall({
+      chain: (spec, body) =>
+        answer.chain(spec, (task) =>
+          body({
+            ...task,
+            call: async (request) => {
+              if (
+                request.instructions?.includes("Write the durable Wiki pages")
+              ) {
+                const refs = [
+                  ...request.input.matchAll(
+                    /\[\[source:(raw:S[0-9a-f]+)\]\]/gu,
+                  ),
+                ].map((match) => match[1]!);
+                const payload = clientPayload(refs[0]!);
+                payload.sections["Needs And Constraints"] = {
+                  text: "Needs a <placeholder> pilot.",
+                  reason: "Unresolved placeholder triggers candidate recovery.",
+                };
+                return {
+                  model: "test",
+                  output: {
+                    actions: [
+                      {
+                        tool: "propose",
+                        object: "wiki.client.new",
+                        target: "clients/acme-robotics.md",
+                        payload,
+                      },
+                      { tool: "finish", summary: "written" },
+                    ],
+                  },
+                };
+              }
+              return task.call(request);
+            },
+          }),
+        ),
+    });
+    const { files, result, request } = await generate(
+      async (directory) => [await meetingInput(directory)],
+      { ...model, modelCall },
+    );
+    expect(result.unsettled).toEqual([request.changes.added[0]!.assetKey]);
+    expect(files).not.toContain("clients/acme-robotics.md");
+    expect(files).not.toContain("sessions/2026-11-03/rec1.md");
+  });
+
   it("starts no task once the refresh budget is spent and defers every source", async () => {
     const model = fakeModel();
     const { files, result, request, requests } = await generate(
